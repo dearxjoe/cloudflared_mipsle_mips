@@ -1,27 +1,36 @@
 # cloudflared_mipsle_mips
-根据官方文档自编译Cloudflared、Alist二进制可执行文件，适用于linux环境下mipsle、mips架构，如MTK7621路由器padavan固件。 
+
+根据官方源码/发布自动构建与压缩 **cloudflared**（`mipsle`、`mips`、`arm`、`armhf`、`arm64`）、**Alist**（`mipsle`）及 **OpenList**（`mipsle`）二进制可执行文件，适用于路由器等低内存 Linux 环境（如 MTK7621 路由器 Padavan 固件）。
+
 <p align="center">
-<a href="https://github.com/dearxjoe/cloudflared_mipsle_mips/releases"><img src="https://img.shields.io/github/downloads/dearxjoe/cloudflared_mipsle_mips/total">
-<a href="https://github.com/dearxjoe/cloudflared_mipsle_mips/graphs/contributors"><img src="https://img.shields.io/github/contributors-anon/dearxjoe/cloudflared_mipsle_mips">
-<a href="https://github.com/dearxjoe/cloudflared_mipsle_mips/releases/"><img src="https://img.shields.io/github/release/dearxjoe/cloudflared_mipsle_mips">
-<a href="https://github.com/dearxjoe/cloudflared_mipsle_mips/issues"><img src="https://img.shields.io/github/issues-raw/dearxjoe/cloudflared_mipsle_mips">
-<a href="https://github.com/dearxjoe/cloudflared_mipsle_mips/discussions"><img src="https://img.shields.io/github/discussions/dearxjoe/cloudflared_mipsle_mips">
-<a href="GitHub repo size"><img src="https://img.shields.io/github/repo-size/dearxjoe/cloudflared_mipsle_mips?color=red&style=flat-square">
-<a href="https://github.com/dearxjoe/cloudflared_mipsle_mips/actions?query=workflow%3ABuild"><img src="https://img.shields.io/github/actions/workflow/status/dearxjoe/cloudflared_mipsle_mips/build.yml?branch=main" alt="Build status">
+  <a href="https://github.com/dearxjoe/cloudflared_mipsle_mips/releases"><img src="https://img.shields.io/github/downloads/dearxjoe/cloudflared_mipsle_mips/total" alt="Downloads"></a>
+  <a href="https://github.com/dearxjoe/cloudflared_mipsle_mips/graphs/contributors"><img src="https://img.shields.io/github/contributors-anon/dearxjoe/cloudflared_mipsle_mips" alt="Contributors"></a>
+  <a href="https://github.com/dearxjoe/cloudflared_mipsle_mips/releases"><img src="https://img.shields.io/github/release/dearxjoe/cloudflared_mipsle_mips" alt="Latest release"></a>
+  <a href="https://github.com/dearxjoe/cloudflared_mipsle_mips/issues"><img src="https://img.shields.io/github/issues-raw/dearxjoe/cloudflared_mipsle_mips" alt="Issues"></a>
+  <a href="https://github.com/dearxjoe/cloudflared_mipsle_mips/discussions"><img src="https://img.shields.io/github/discussions/dearxjoe/cloudflared_mipsle_mips" alt="Discussions"></a>
+  <a href="https://github.com/dearxjoe/cloudflared_mipsle_mips"><img src="https://img.shields.io/github/repo-size/dearxjoe/cloudflared_mipsle_mips?color=red&style=flat-square" alt="Repo size"></a>
+  <a href="https://github.com/dearxjoe/cloudflared_mipsle_mips/actions/workflows/cloudflared_alist.yml"><img src="https://img.shields.io/github/actions/workflow/status/dearxjoe/cloudflared_mipsle_mips/cloudflared_alist.yml?branch=main" alt="Build status"></a>
 </p>
 
-本项目编译出的cloudflared二进制文件已经过lzma压缩，比原官方编译出的文件体积小很多，适合路由器等低内存的linux环境运行。如老毛子padavan固件。
-另外添加了alist v3.42.0版、Openlist V4.2.1版的mipsle架构的二进制文件，同样已压缩，比官方文件小，方便玩家使用。
+## 产物说明
 
-***经最近测试，cloudflare-linux-mipsle二进制文件请用2026.03及以下版本，以上版本在老毛子固件运行报错正在排查原因 2026.07.10 ***
-           
- **[Cloudflared官方更新说明](https://github.com/cloudflare/cloudflared/releases)**
- 
- **[Alist官方更新说明](https://github.com/alist-org/alist/releases)**
+- 本项目提供的 `cloudflared` 二进制文件经 `UPX --lzma --best` 压缩，体积较官方版本大幅减小，适合路由器等低内存 Linux 环境（如老毛子 Padavan 固件，MTK7621 选 `linux-mipsle`）。
+- 每次随 `cloudflared` 新版本发布时，同步拉取并压缩最新版的 **Alist**（`alist_mipsle`）与 **OpenList**（`openlist_mipsle`）的 `linux-musl-mipsle` 二进制文件。
+- 同时附带官方 `cloudflared` 的 `arm`、`armhf`、`arm64` 架构压缩版本。
+- 文件名带 `-max` 后缀为未压缩原版，无 `-max` 后缀为压缩版；每个文件均附带对应的 `MD5_*.txt`（纯 MD5 校验值，供 [cloudflared.sh](cloudflared.sh) 等脚本自动校验）。
 
- **[Openlist官方更新说明](https://github.com/OpenListTeam/OpenList/releases)**
+## 关于 MIPSLE 在老毛子固件（旧内核）上的运行说明
 
- 
-Fork 于https://github.com/minetaro12/cloudflared-mipsle
+> 此前（2026.07.10）反馈 `cloudflared-linux-mipsle` 在 `2026.03` 以上版本于老毛子 Padavan 固件报错：排查确认当时工作流固定使用 `Go 1.26.0`，而 Go `1.26.0` 存在已知回归 Bug（[golang/go#77731](https://github.com/golang/go/issues/77731)），会导致 32 位 MIPS 设备在 Linux `< 5.0` 内核（如 Padavan 常用的 Linux `3.4`）上因 `futex` 操作触发段错误（segfault）。该问题已在 **Go 1.26.2** 及后续版本修复。
+>
+> 当前构建工作流已改为通过 `go-version-file: src/go.mod` 自动匹配 `cloudflared` 官方所需的 Go 版本（不再固定为 `1.26.0`），并已移除仓库内旧版 `strip` / `UPX` 压缩包，改为在 CI 中自动获取。建议升级前先在目标路由器固件上实测验证；如遇异常，可暂回退至 `2026.3.x` 版本。
 
-官方项目https://github.com/cloudflare/cloudflared
+## 上游项目链接
+
+- **[cloudflared 官方更新说明](https://github.com/cloudflare/cloudflared/releases)**
+- **[Alist 官方更新说明](https://github.com/AlistGo/alist/releases)**
+- **[OpenList 官方更新说明](https://github.com/OpenListTeam/OpenList/releases)**
+
+Fork 于 https://github.com/minetaro12/cloudflared-mipsle
+
+官方项目 https://github.com/cloudflare/cloudflared

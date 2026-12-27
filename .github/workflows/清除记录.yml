@@ -14,7 +14,7 @@ jobs:
 
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4  # 升级到 v4，消除 Node.js 警告[reference:6]
+        uses: actions/checkout@v7  # 升级到 v7，消除 Node.js 20 弃用警告
 
       - name: 删除旧的 Workflow 运行记录
         uses: GitRML/delete-workflow-runs@main

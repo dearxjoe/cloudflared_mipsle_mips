@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: '23 3 * * *' # UTC 03:23（北京时间 11:23），错开整点调度拥堵
   workflow_dispatch:
+    inputs:
+      force_build:
+        description: '强制执行 build（即使 cloudflared 版本未变化）'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,6 +50,10 @@ jobs:
             fi
           done
 
+          echo "cloudflared: latest=${ver}, repo=${cver}"
+          echo "alist: latest=${aver}"
+          echo "openlist: latest=${olver}"
+
           {
             echo "ver=${ver}"
             echo "cver=${cver}"
@@ -54,7 +64,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     needs: check
-    if: needs.check.outputs.ver != needs.check.outputs.cver
+    if: needs.check.outputs.ver != needs.check.outputs.cver || inputs.force_build == true
     permissions:
       contents: write
     env:
