@@ -85,11 +85,9 @@ jobs:
           go-version-file: src/go.mod
           cache-dependency-path: src/go.sum
 
-      - name: Install tools (UPX & mipsel strip)
+      - name: Install UPX
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends binutils-mipsel-linux-gnu
           curl -fsSL --retry 3 --retry-delay 2 -o /tmp/upx.tar.xz \
             "https://github.com/upx/upx/releases/download/v${UPX_VERSION}/upx-${UPX_VERSION}-amd64_linux.tar.xz"
           tar -xf /tmp/upx.tar.xz -C /opt
@@ -108,6 +106,7 @@ jobs:
           echo "build_time=${BUILD_TIME}" >> "$GITHUB_ENV"
 
           LDFLAGS="-s -w -X main.Version=${CF_VER} -X 'main.BuildTime=${BUILD_DATE}'"
+          STRIP_BIN="$(command -v llvm-strip || command -v llvm-strip-22 || command -v llvm-strip-21 || command -v llvm-strip-20 || true)"
 
           write_md5() {
             local file="$1"
@@ -117,7 +116,6 @@ jobs:
           pack_binary() {
             local name="$1"
             local keep_max="$2"
-            local use_strip="$3"
             local target="${DIST}/${name}"
 
             chmod +x "$target"
@@ -125,8 +123,9 @@ jobs:
               cp -a "$target" "${target}-max"
               write_md5 "${target}-max"
             fi
-            if [[ "$use_strip" == "mipsel" ]]; then
-              mipsel-linux-gnu-strip "$target"
+            # alist/openlist 官方包已 stripped，自编译已带 -s -w；仅在检测到未 strip 时尝试 llvm-strip
+            if [[ "$(file -b "$target")" == *"not stripped"* && -n "$STRIP_BIN" ]]; then
+              "$STRIP_BIN" "$target"
             fi
             "$UPX_BIN" --lzma --best "$target"
             write_md5 "$target"
@@ -162,13 +161,13 @@ jobs:
 
           # 4. Compress binaries in parallel and generate raw MD5 files
           pids=()
-          pack_binary "cloudflared-linux-mipsle" true  none   & pids+=($!)
-          pack_binary "cloudflared-linux-mips"   false none   & pids+=($!)
-          pack_binary "alist_mipsle"             false mipsel & pids+=($!)
-          pack_binary "openlist_mipsle"          false mipsel & pids+=($!)
-          pack_binary "cloudflared-linux-arm"    true  none   & pids+=($!)
-          pack_binary "cloudflared-linux-armhf"  true  none   & pids+=($!)
-          pack_binary "cloudflared-linux-arm64"  true  none   & pids+=($!)
+          pack_binary "cloudflared-linux-mipsle" true  & pids+=($!)
+          pack_binary "cloudflared-linux-mips"   false & pids+=($!)
+          pack_binary "alist_mipsle"             false & pids+=($!)
+          pack_binary "openlist_mipsle"          false & pids+=($!)
+          pack_binary "cloudflared-linux-arm"    true  & pids+=($!)
+          pack_binary "cloudflared-linux-armhf"  true  & pids+=($!)
+          pack_binary "cloudflared-linux-arm64"  true  & pids+=($!)
 
           fail=0
           for pid in "${pids[@]}"; do
