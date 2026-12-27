@@ -1,8 +1,19 @@
-name: Build CF_mipsle_mips,Alist_mipsle，Openlist_mipsle
+name: Build CF_mipsle_mips, Alist_mipsle, Openlist_mipsle
+
 on:
   schedule:
-    - cron: '0 3 * * *'
+    - cron: '23 3 * * *' # UTC 03:23（北京时间 11:23），错开整点调度拥堵
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UPX_VERSION: '3.95' # 在路由器上验证兼容性后，可升级为 '5.3.1'
 
 jobs:
   check:
@@ -10,140 +21,162 @@ jobs:
     outputs:
       ver: ${{ steps.getversion.outputs.ver }}
       cver: ${{ steps.getversion.outputs.cver }}
+      aver: ${{ steps.getversion.outputs.aver }}
       olver: ${{ steps.getversion.outputs.olver }}
     steps:
-      -
-        name: Get version
+      - name: Get versions
         id: getversion
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          sudo timedatectl set-timezone "Asia/Shanghai"
-          ver=`curl https://api.github.com/repos/cloudflare/cloudflared/releases/latest | jq -r '.tag_name'`
-          cver=`curl https://api.github.com/repos/dearxjoe/cloudflared_mipsle_mips/releases/latest | jq -r '.tag_name'`
-          olver=`curl https://api.github.com/repos/OpenListTeam/OpenList/releases/latest | jq -r '.tag_name'`
-          echo "ver=${ver}" >> $GITHUB_OUTPUT
-          echo "cver=${cver}" >> $GITHUB_OUTPUT
-          echo "olver=${olver}" >> $GITHUB_OUTPUT
+          set -euo pipefail
+          ver="$(gh api repos/cloudflare/cloudflared/releases/latest --jq '.tag_name')"
+          cver="$(gh api repos/dearxjoe/cloudflared_mipsle_mips/releases/latest --jq '.tag_name')"
+          aver="$(gh api repos/AlistGo/alist/releases/latest --jq '.tag_name')"
+          olver="$(gh api repos/OpenListTeam/OpenList/releases/latest --jq '.tag_name')"
+
+          for pair in "ver=$ver" "cver=$cver" "aver=$aver" "olver=$olver"; do
+            key="${pair%%=*}"
+            val="${pair#*=}"
+            if [[ -z "$val" || "$val" == "null" ]]; then
+              echo "::error::Failed to fetch release version for ${key} (got: '${val}')"
+              exit 1
+            fi
+          done
+
+          {
+            echo "ver=${ver}"
+            echo "cver=${cver}"
+            echo "aver=${aver}"
+            echo "olver=${olver}"
+          } >> "$GITHUB_OUTPUT"
 
   build:
     runs-on: ubuntu-latest
     needs: check
-    if: ${{ needs.check.outputs.ver != needs.check.outputs.cver }}
+    if: needs.check.outputs.ver != needs.check.outputs.cver
+    permissions:
+      contents: write
+    env:
+      CF_VER: ${{ needs.check.outputs.ver }}
+      ALIST_VER: ${{ needs.check.outputs.aver }}
+      OL_VER: ${{ needs.check.outputs.olver }}
     steps:
-      - 
-        name: Set up Go
-        uses: actions/setup-go@v4
+      - name: Checkout cloudflared
+        uses: actions/checkout@v7
         with:
-          go-version: 1.26.0
-      -
-        name: Checkout
-        uses: actions/checkout@v3
-      - 
-        name: Build
+          repository: cloudflare/cloudflared
+          ref: ${{ needs.check.outputs.ver }}
+          path: src
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: src/go.mod
+          cache-dependency-path: src/go.sum
+
+      - name: Install tools (UPX & mipsel strip)
         run: |
-          git clone https://github.com/cloudflare/cloudflared -b ${{ needs.check.outputs.ver }} ${{ github.workspace }}/src
-          git clone https://github.com/dearxjoe/cloudflared_mipsle_mips.git /opt/st
-          cd ${{ github.workspace }}/src
-          tar -xvf /opt/st/upx-3.95-amd64_linux.tar.xz -C /opt
-          chmod 777 /opt/upx-3.95-amd64_linux/upx
-          chmod 777 /opt/st/strip
-          ls -la ../src/
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends binutils-mipsel-linux-gnu
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/upx.tar.xz \
+            "https://github.com/upx/upx/releases/download/v${UPX_VERSION}/upx-${UPX_VERSION}-amd64_linux.tar.xz"
+          tar -xf /tmp/upx.tar.xz -C /opt
+          rm -f /tmp/upx.tar.xz
+          chmod +x "/opt/upx-${UPX_VERSION}-amd64_linux/upx"
+          echo "UPX_BIN=/opt/upx-${UPX_VERSION}-amd64_linux/upx" >> "$GITHUB_ENV"
 
-          # Build for mipsle
-          GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 go build -ldflags="-s -w" -o cloudflared ./cmd/cloudflared
-          cp -a cloudflared cloudflared-linux-mipsle-max
-          mv cloudflared cloudflared-linux-mipsle
-          /opt/st/strip cloudflared-linux-mipsle
-          /opt/upx-3.95-amd64_linux/upx --lzma --best cloudflared-linux-mipsle
-          echo $(md5sum cloudflared-linux-mipsle | awk '{print $1;}') >MD5_cloudflared-linux-mipsle.txt
-          echo $(md5sum cloudflared-linux-mipsle-max | awk '{print $1;}') >MD5_cloudflared-linux-mipsle-max.txt
+      - name: Build, download and compress
+        run: |
+          set -euo pipefail
+          DIST="${GITHUB_WORKSPACE}/dist"
+          mkdir -p "$DIST"
 
-          # Build for mips
-          GOOS=linux GOARCH=mips GOMIPS=softfloat go build -ldflags="-s -w" -o cloudflared ./cmd/cloudflared
-          mv cloudflared cloudflared-linux-mips    
-          /opt/st/strip cloudflared-linux-mips
-          /opt/upx-3.95-amd64_linux/upx --lzma --best cloudflared-linux-mips
-          echo $(md5sum cloudflared-linux-mips | awk '{print $1;}') >MD5_cloudflared-linux-mips.txt
-         
-          # dowload Alist V3.42.0 alist-linux-musl-mipsle.tar.gz
-          wget https://github.com/AlistGo/alist/releases/download/v3.42.0/alist-linux-musl-mipsle.tar.gz
-          tar -xvf alist-linux-musl-mipsle.tar.gz
-          mv alist alist_mipsle
-          /opt/st/strip alist_mipsle
-          /opt/upx-3.95-amd64_linux/upx --lzma --best alist_mipsle
-          echo $(md5sum alist_mipsle | awk '{print $1;}') >MD5_alist_mipsle.txt
-          
-          # dowload Openlist 最新版 openlist-linux-musl-mipsle.tar.gz
-          wget https://github.com/OpenListTeam/OpenList/releases/download/${{ needs.check.outputs.olver }}/openlist-linux-musl-mipsle.tar.gz
-          tar -xvf openlist-linux-musl-mipsle.tar.gz
-          mv openlist openlist_mipsle
-          /opt/st/strip openlist_mipsle
-          /opt/upx-3.95-amd64_linux/upx --lzma --best openlist_mipsle
-          echo $(md5sum openlist_mipsle | awk '{print $1;}') >MD5_openlist_mipsle.txt
+          BUILD_DATE="$(date -u '+%Y-%m-%d-%H:%M UTC')"
+          BUILD_TIME="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S')"
+          echo "build_time=${BUILD_TIME}" >> "$GITHUB_ENV"
 
-          # dowload cloudflared-linux-arm
-          wget https://github.com/cloudflare/cloudflared/releases/download/${{ needs.check.outputs.ver }}/cloudflared-linux-arm
-          cp -a cloudflared-linux-arm cloudflared-linux-arm-max
-          chmod +x cloudflared-linux-arm
-          #/opt/st/strip cloudflared-linux-arm
-          /opt/upx-3.95-amd64_linux/upx --lzma --best cloudflared-linux-arm
-          echo $(md5sum cloudflared-linux-arm | awk '{print $1;}') >MD5_cloudflared-linux-arm.txt
-          echo $(md5sum cloudflared-linux-arm-max | awk '{print $1;}') >MD5_cloudflared-linux-arm-max.txt
-          
-          # dowload cloudflared-linux-armhf
-          wget https://github.com/cloudflare/cloudflared/releases/download/${{ needs.check.outputs.ver }}/cloudflared-linux-armhf
-          cp -a cloudflared-linux-armhf cloudflared-linux-armhf-max 
-          chmod +x cloudflared-linux-armhf
-          #/opt/st/strip cloudflared-linux-armhf
-          /opt/upx-3.95-amd64_linux/upx --lzma --best cloudflared-linux-armhf
-          echo $(md5sum cloudflared-linux-armhf | awk '{print $1;}') >MD5_cloudflared-linux-armhf.txt
-          echo $(md5sum cloudflared-linux-armhf-max | awk '{print $1;}') >MD5_cloudflared-linux-armhf-max.txt          
-          
-          # dowload cloudflared-linux-arm64
-          wget https://github.com/cloudflare/cloudflared/releases/download/${{ needs.check.outputs.ver }}/cloudflared-linux-arm64
-          cp -a cloudflared-linux-arm64 cloudflared-linux-arm64-max
-          chmod +x cloudflared-linux-arm64
-          #/opt/st/strip cloudflared-linux-arm64
-          /opt/upx-3.95-amd64_linux/upx --lzma --best cloudflared-linux-arm64
-          echo $(md5sum cloudflared-linux-arm64 | awk '{print $1;}') >MD5_cloudflared-linux-arm64.txt
-          echo $(md5sum cloudflared-linux-arm64-max | awk '{print $1;}') >MD5_cloudflared-linux-arm64-max.txt
-          
+          LDFLAGS="-s -w -X main.Version=${CF_VER} -X 'main.BuildTime=${BUILD_DATE}'"
 
-          echo "build_time=$(date '+%Y-%m-%d %H:%M:%S')" >> $GITHUB_ENV
+          write_md5() {
+            local file="$1"
+            md5sum "$file" | awk '{print $1}' > "$(dirname "$file")/MD5_$(basename "$file").txt"
+          }
 
-      - 
-        name: Release
-        uses: softprops/action-gh-release@v1
+          pack_binary() {
+            local name="$1"
+            local keep_max="$2"
+            local use_strip="$3"
+            local target="${DIST}/${name}"
+
+            chmod +x "$target"
+            if [[ "$keep_max" == "true" ]]; then
+              cp -a "$target" "${target}-max"
+              write_md5 "${target}-max"
+            fi
+            if [[ "$use_strip" == "mipsel" ]]; then
+              mipsel-linux-gnu-strip "$target"
+            fi
+            "$UPX_BIN" --lzma --best "$target"
+            write_md5 "$target"
+          }
+
+          # 1. Cross-compile cloudflared for mipsle / mips
+          (
+            cd "${GITHUB_WORKSPACE}/src"
+            GOOS=linux GOARCH=mipsle GOMIPS=softfloat CGO_ENABLED=0 \
+              go build -trimpath -ldflags="$LDFLAGS" -o "${DIST}/cloudflared-linux-mipsle" ./cmd/cloudflared
+            GOOS=linux GOARCH=mips GOMIPS=softfloat CGO_ENABLED=0 \
+              go build -trimpath -ldflags="$LDFLAGS" -o "${DIST}/cloudflared-linux-mips" ./cmd/cloudflared
+          )
+
+          # 2. Download Alist (latest) and OpenList (latest)
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/alist.tar.gz \
+            "https://github.com/AlistGo/alist/releases/download/${ALIST_VER}/alist-linux-musl-mipsle.tar.gz"
+          tar -xzf /tmp/alist.tar.gz -C /tmp alist
+          mv /tmp/alist "${DIST}/alist_mipsle"
+          rm -f /tmp/alist.tar.gz
+
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/openlist.tar.gz \
+            "https://github.com/OpenListTeam/OpenList/releases/download/${OL_VER}/openlist-linux-musl-mipsle.tar.gz"
+          tar -xzf /tmp/openlist.tar.gz -C /tmp openlist
+          mv /tmp/openlist "${DIST}/openlist_mipsle"
+          rm -f /tmp/openlist.tar.gz
+
+          # 3. Download official cloudflared ARM binaries
+          for arch in arm armhf arm64; do
+            curl -fsSL --retry 3 --retry-delay 2 -o "${DIST}/cloudflared-linux-${arch}" \
+              "https://github.com/cloudflare/cloudflared/releases/download/${CF_VER}/cloudflared-linux-${arch}"
+          done
+
+          # 4. Compress binaries in parallel and generate raw MD5 files
+          pids=()
+          pack_binary "cloudflared-linux-mipsle" true  none   & pids+=($!)
+          pack_binary "cloudflared-linux-mips"   false none   & pids+=($!)
+          pack_binary "alist_mipsle"             false mipsel & pids+=($!)
+          pack_binary "openlist_mipsle"          false mipsel & pids+=($!)
+          pack_binary "cloudflared-linux-arm"    true  none   & pids+=($!)
+          pack_binary "cloudflared-linux-armhf"  true  none   & pids+=($!)
+          pack_binary "cloudflared-linux-arm64"  true  none   & pids+=($!)
+
+          fail=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || fail=1
+          done
+          exit "$fail"
+
+      - name: Release
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.check.outputs.ver }}
           body: |
-           > ### 编译时间 ：${{ env.build_time }}
+            > ### 编译时间：${{ env.build_time }} (UTC+8)
 
-           本项目编译出的cloudflared二进制文件已经过lzma压缩，比原官方编译出的文件体积小很多，适合路由器等低内存的linux环境运行。如老毛子padavan固件（MTK-7621路由器选linux-mipsle参数 ）。
-           另外添加了alist v3.42.0版、Openlist ${{ needs.check.outputs.olver }}版的mipsle架构的二进制文件，同样已压缩，比官方文件小，方便玩家使用。注：-max 表示原版，无-max都是已压缩文件。
-           
-           **[cloudflared官方更新说明](https://github.com/cloudflare/cloudflared/releases)**
-           **[Alist官方更新说明](https://github.com/alist-org/alist/releases)**
-           **[Openlist官方更新说明](https://github.com/OpenListTeam/OpenList/releases)**
-          files: |            
-              ${{ github.workspace }}/src/cloudflared-linux-mipsle-max
-              ${{ github.workspace }}/src/MD5_cloudflared-linux-mipsle-max.txt
-              ${{ github.workspace }}/src/cloudflared-linux-mipsle
-              ${{ github.workspace }}/src/MD5_cloudflared-linux-mipsle.txt
-              ${{ github.workspace }}/src/cloudflared-linux-mips
-              ${{ github.workspace }}/src/MD5_cloudflared-linux-mips.txt
-              ${{ github.workspace }}/src/alist_mipsle
-              ${{ github.workspace }}/src/MD5_alist_mipsle.txt
-              ${{ github.workspace }}/src/openlist_mipsle
-              ${{ github.workspace }}/src/MD5_openlist_mipsle.txt
-              ${{ github.workspace }}/src/cloudflared-linux-arm
-              ${{ github.workspace }}/src/MD5_cloudflared-linux-arm.txt
-              ${{ github.workspace }}/src/cloudflared-linux-arm-max
-              ${{ github.workspace }}/src/MD5_cloudflared-linux-arm-max.txt
-              ${{ github.workspace }}/src/cloudflared-linux-armhf
-              ${{ github.workspace }}/src/MD5_cloudflared-linux-armhf.txt
-              ${{ github.workspace }}/src/cloudflared-linux-armhf-max
-              ${{ github.workspace }}/src/MD5_cloudflared-linux-armhf-max.txt
-              ${{ github.workspace }}/src/cloudflared-linux-arm64
-              ${{ github.workspace }}/src/MD5_cloudflared-linux-arm64.txt
-              ${{ github.workspace }}/src/cloudflared-linux-arm64-max
-              ${{ github.workspace }}/src/MD5_cloudflared-linux-arm64-max.txt
+            本项目编译出的 cloudflared 二进制文件已经过 lzma 压缩，比原官方编译出的文件体积小很多，适合路由器等低内存的 Linux 环境运行。如老毛子 Padavan 固件（MTK-7621 路由器选 `linux-mipsle` 参数）。
+            另外添加了 Alist ${{ needs.check.outputs.aver }} 版、OpenList ${{ needs.check.outputs.olver }} 版的 mipsle 架构二进制文件，同样已压缩，比官方文件小，方便玩家使用。注：`-max` 表示原版，无 `-max` 都是已压缩文件。
+
+            **[cloudflared 官方更新说明](https://github.com/cloudflare/cloudflared/releases)**
+            **[Alist 官方更新说明](https://github.com/AlistGo/alist/releases)**
+            **[OpenList 官方更新说明](https://github.com/OpenListTeam/OpenList/releases)**
+          files: dist/*
