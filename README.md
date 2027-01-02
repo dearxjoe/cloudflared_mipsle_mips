@@ -21,9 +21,11 @@
 
 ## 关于 MIPSLE 在老毛子固件（旧内核）上的运行说明
 
-> 此前（2026.07.10）反馈 `cloudflared-linux-mipsle` 在 `2026.03` 以上版本于老毛子 Padavan 固件报错：排查确认当时工作流固定使用 `Go 1.26.0`，而 Go `1.26.0` 存在已知回归 Bug（[golang/go#77731](https://github.com/golang/go/issues/77731)），会导致 32 位 MIPS 设备在 Linux `< 5.0` 内核（如 Padavan 常用的 Linux `3.4`）上因 `futex` 操作触发段错误（segfault）。该问题已在 **Go 1.26.2** 及后续版本修复。
+- **实测通过（2027-01-02）**：[`cloudflared-linux-mipsle`（2026.12.2）](https://github.com/dearxjoe/cloudflared_mipsle_mips/releases/download/2026.12.2/cloudflared-linux-mipsle) 已在老毛子 Padavan 固件 **MTK7621 `[3.4.3.9-099_26-03-1]`** 实测跑通，运行完全正常。
+
+> 历史原因说明：此前（2026.07.10）反馈 `cloudflared-linux-mipsle` 在 `2026.03` 以上版本于老毛子 Padavan 固件报错：排查确认当时工作流固定使用 `Go 1.26.0`，而 Go `1.26.0` 存在已知回归 Bug（[golang/go#77731](https://github.com/golang/go/issues/77731)），会导致 32 位 MIPS 设备在 Linux `< 5.0` 内核（如 Padavan 常用的 Linux `3.4`）上因 `futex` 操作触发段错误（segfault）。该问题已在 **Go 1.26.2** 及后续版本修复。
 >
-> 当前构建工作流已改为通过 `go-version-file: src/go.mod` 自动匹配 `cloudflared` 官方所需的 Go 版本（不再固定为 `1.26.0`），并已移除仓库内旧版 `strip` / `UPX` 压缩包，改为在 CI 中自动获取。建议升级前先在目标路由器固件上实测验证；如遇异常，可暂回退至 `2026.3.x` 版本。
+> 当前构建工作流已改为通过 `go-version-file: src/go.mod` 自动匹配 `cloudflared` 官方所需的 Go 版本（不再固定为 `1.26.0`），并已移除仓库内旧版 `strip` / `UPX` 压缩包，改为在 CI 中自动获取。其他固件版本如遇异常，可暂回退至 `2026.3.x` 版本并提 Issue 反馈。
 
 ## 上游项目链接
 
